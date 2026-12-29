@@ -125,6 +125,10 @@ mcp = MCPServer(
     "parcel-mcp",
     title="Parcel Tracking",
     website_url="https://github.com/JB09/Parcel-API-MCP",
+    # Leave logging alone. By default the SDK calls logging.basicConfig() right
+    # here at import, which turns our own basicConfig() under __main__ into a
+    # no-op and drops the timestamps, levels and logger names it asks for.
+    log_level=None,
     # `cacheScope: public` (MCP 2026-07-28) says a cached result may be shared
     # across authorization contexts. That holds here — the catalog is static and
     # identical for every caller (READ_ONLY gates *execution* in
