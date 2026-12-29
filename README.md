@@ -84,7 +84,7 @@ budget — do not add tight polling.
 ### Tools
 
 ```
-get_deliveries(filter_mode?: str) -> str
+get_deliveries(filter_mode?: str) -> list of deliveries
 ```
 
 Returns a JSON array of your tracked deliveries, sorted by soonest expected arrival. Each
@@ -112,7 +112,7 @@ Returns Parcel's supported-carrier list (codes + names) as JSON. Public endpoint
 key required.
 
 ```
-get_delivery_status_codes() -> str
+get_delivery_status_codes() -> map of code to label
 ```
 
 Returns the `status_code` → label map as JSON, without calling the API.
@@ -120,6 +120,10 @@ Returns the `status_code` → label map as JSON, without calling the API.
 `status_code` maps to `status_label` as: `0` Delivered · `1` Frozen · `2` In transit ·
 `3` Awaiting pickup · `4` Out for delivery · `5` Not found · `6` Failed attempt ·
 `7` Exception · `8` Info received.
+
+`get_deliveries` and `get_delivery_status_codes` return their result twice: as one block
+of JSON text, and as structured content under `result`, with an output schema describing
+every field.
 
 ## DNS-rebinding guard (`MCP_ALLOWED_HOSTS`)
 
@@ -168,8 +172,8 @@ IMAGE=ghcr.io/jb09/parcel-api-mcp:latest scripts/smoke_test.sh
 
 Starts the image and drives a real MCP `initialize` → `tools/list` → `tools/call`
 over a non-localhost `Host`, then asserts the rebinding guard returns 200 for an
-allowed `Host` and 421 for a foreign one, and that the image's TLS trust store is
-populated. No Parcel API key is required — the handshake and
+allowed `Host` and 421 for a foreign one, that the image's TLS trust store is
+populated, and that the typed read tools' results match their output schemas. No Parcel API key is required — the handshake and
 `get_delivery_status_codes` are entirely local, so it never spends the Parcel API's
 20 requests/hour. CI runs it against the built image **before** pushing to GHCR.
 
