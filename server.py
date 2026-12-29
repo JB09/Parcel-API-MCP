@@ -18,12 +18,13 @@ from __future__ import annotations
 import json
 import logging
 import os
+from typing import Annotated, Any, TypedDict
 
 import httpx2
 from mcp.server.caching import CacheHint
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
-from mcp.types import ToolAnnotations
+from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse
 
@@ -289,11 +290,57 @@ CREATE = ToolAnnotations(
 )
 
 
+# --- Result types -------------------------------------------------------------
+# These become the read tools' output schemas. The SDK turns a result that does not
+# match into a tool error, so every value copied from Parcel's response is nullable:
+# types follow https://parcel.app/help/api-view-deliveries.html, but a missing field
+# should show up as null rather than fail the whole list.
+
+
+class LatestEvent(TypedDict):
+    event: str | None
+    date: str | None
+    location: str | None
+
+
+class DeliveryInfo(TypedDict):
+    description: str | None
+    carrier_code: str | None
+    status_code: int | None
+    status_label: str
+    tracking_number: str | None
+    date_expected: str | None
+    date_expected_end: str | None
+    timestamp_expected: int | None
+    latest_event: LatestEvent | None
+
+
+class DeliveryList(TypedDict):
+    result: list[DeliveryInfo]
+
+
+class StatusCodeMap(TypedDict):
+    result: dict[str, str]
+
+
+def _json_result(value: Any) -> CallToolResult:
+    """Return `value` both as JSON text and as structured content.
+
+    Built by hand rather than by returning `value`, because the SDK would then
+    split a list into one text block per item. Clients that read the text expect
+    a single JSON document.
+    """
+    return CallToolResult(
+        content=[TextContent(type="text", text=json.dumps(value))],
+        structured_content={"result": value},
+    )
+
+
 # --- Read tools ---------------------------------------------------------------
 
 
 @mcp.tool(annotations=READ)
-def get_deliveries(filter_mode: str | None = None) -> str:
+def get_deliveries(filter_mode: str | None = None) -> Annotated[CallToolResult, DeliveryList]:
     """List tracked package deliveries from Parcel (parcel.app).
 
     Args:
@@ -312,7 +359,7 @@ def get_deliveries(filter_mode: str | None = None) -> str:
     summaries = [_summarize_delivery(d) for d in deliveries]
     # Soonest expected first; deliveries with no ETA sort to the end.
     summaries.sort(key=lambda s: s.get("timestamp_expected") or 9_999_999_999)
-    return json.dumps(summaries)
+    return _json_result(summaries)
 
 
 @mcp.tool(annotations=READ)
@@ -330,7 +377,7 @@ def get_supported_carriers() -> str:
 
 
 @mcp.tool(annotations=READ_LOCAL)
-def get_delivery_status_codes() -> str:
+def get_delivery_status_codes() -> Annotated[CallToolResult, StatusCodeMap]:
     """Return the mapping from Parcel `status_code` integers to human labels.
 
     A local reference (no API call): 0 Delivered, 1 Frozen, 2 In transit,
@@ -340,7 +387,7 @@ def get_delivery_status_codes() -> str:
     Returns:
         A JSON object mapping each status code (as a string) to its label.
     """
-    return json.dumps({str(code): label for code, label in STATUS_LABELS.items()})
+    return _json_result({str(code): label for code, label in STATUS_LABELS.items()})
 
 
 # --- Write tools --------------------------------------------------------------

@@ -14,6 +14,9 @@
 #            (otherwise only the permissive default is ever tested)
 #   Phase 3  the TLS trust store is non-empty (httpx2 verifies against the system
 #            store, so a base image that drops ca-certificates breaks HTTPS)
+#   Phase 4  the sessionless 2026-07-28 request path
+#   Phase 5  typed read tools return matching text and structured results
+#            (a value that does not fit the output schema fails the whole call)
 #
 # Usage:  IMAGE=ghcr.io/jb09/parcel-api-mcp:latest scripts/smoke_test.sh
 #
@@ -232,5 +235,67 @@ code="$(mcp_post_modern "$ROUTE_HOST" "tools/list" \
 [ "$code" = "400" ] || fail "header/body mismatch returned $code (want 400): $(cat "$WORK/b")"
 grep -q '\-32020' "$WORK/b" || fail "expected HEADER_MISMATCH (-32020): $(cat "$WORK/b")"
 ok "header/body agreement enforced"
+
+echo "==> Phase 5: typed read tools return matching text and structured results"
+# The SDK rejects a result that does not match the tool's output schema, so a field
+# Parcel leaves out can break a tool that lists fine. Call the tools through a real
+# client with Parcel's response faked, including a delivery with almost no fields.
+# `-i` matters: without it python never receives the script and exits 0.
+docker exec -i "$CONTAINER" python - <<'PY' || fail "typed result check failed (see output above)"
+import asyncio
+import json
+
+import server
+from mcp.client import Client
+
+FULL = {
+    "carrier_code": "ups", "description": "Shoes", "status_code": 4,
+    "tracking_number": "1Z", "extra_information": "12345",
+    "date_expected": "2026-08-02 10:00", "date_expected_end": "2026-08-02 14:00",
+    "timestamp_expected": 1785664800, "timestamp_expected_end": 1785679200,
+    "events": [{"event": "Out for delivery", "date": "2026-08-02 07:00",
+                "location": "Springfield", "additional": "x"}],
+}
+# Only the fields Parcel documents as always provided, on the delivery and its event.
+MINIMAL = {
+    "carrier_code": "usps", "description": "Book", "status_code": 2,
+    "tracking_number": "94", "events": [{"event": "Accepted", "date": "2026-08-01"}],
+}
+NO_EVENTS = {**MINIMAL, "status_code": 99, "events": []}
+BARE = {}
+
+CASES = [
+    ("get_deliveries", [BARE, MINIMAL, NO_EVENTS, FULL]),
+    ("get_deliveries", []),
+    ("get_delivery_status_codes", None),
+]
+
+
+async def main():
+    async with Client(server.mcp) as client:
+        schemas = {t.name: t.output_schema for t in (await client.list_tools()).tools}
+        delivery = schemas["get_deliveries"].get("$defs", {}).get("DeliveryInfo")
+        assert delivery, f"get_deliveries has no typed schema: {schemas['get_deliveries']}"
+        for tool, deliveries in CASES:
+            server._fetch_deliveries = lambda mode, d=deliveries: d
+            res = await client.call_tool(tool, {})
+            assert not res.is_error, f"{tool}: {res.content}"
+            assert len(res.content) == 1, f"{tool}: {len(res.content)} text blocks (want 1)"
+            value = json.loads(res.content[0].text)
+            assert res.structured_content == {"result": value}, f"{tool}: text and structured differ"
+            if deliveries is None:
+                assert value["0"] == "Delivered" and len(value) == 9, value
+                continue
+            assert len(value) == len(deliveries), value
+            for entry in value:
+                assert set(entry) == set(delivery["properties"]), f"schema/field drift: {entry}"
+            if value:
+                assert value[0]["tracking_number"] == "1Z", "soonest ETA is not first"
+                assert value[0]["latest_event"]["location"] == "Springfield", value[0]
+    print(f"  ok: {len(CASES)} typed results match")
+
+
+asyncio.run(main())
+PY
 
 echo "PASS: smoke test green against ${IMAGE}"
