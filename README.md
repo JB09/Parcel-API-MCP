@@ -259,3 +259,7 @@ Patches flow with near-zero manual effort:
 - Pomerium — [MCP support](https://www.pomerium.com/docs/capabilities/mcp)
 - Pomerium — [Protect an MCP server](https://www.pomerium.com/docs/capabilities/mcp/protect-mcp-server)
 - [Dependabot configuration options](https://docs.github.com/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file)
+
+## License
+
+[MIT](LICENSE)
